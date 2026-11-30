@@ -1081,8 +1081,6 @@ function formatPromotionStatus(status) {
   switch (status) {
     case 'ready':
       return { label: 'Ready for promotion', tone: 'success' };
-    case 'preliminary':
-      return { label: 'Preliminary estimate', tone: 'neutral' };
     case 'pending':
       return { label: 'Pending (incomplete evidence)', tone: 'warning' };
     case 'needs-exact-rank':
@@ -1143,11 +1141,11 @@ function renderReviewCard(item) {
         ${renderReviewMetric('Current rank', promotionDraft.currentRank || 'Not set')}
         ${renderReviewMetric('Projected rank', promotionDraft.suggestedRank || 'Pending')}
         ${renderReviewMetric('Weighted score', systemScore, true)}
-        ${renderReviewMetric('Evaluator total', formatOptionalNumber(latestTraining?.totalScore, 'Pending'))}
+        ${renderReviewMetric('Evaluator counter-check', formatOptionalNumber(latestTraining?.totalScore, 'Not yet checked'))}
       </div>
       <div class="uploaded-file-actions">
-        <button class="button ${isApproved ? 'button-secondary' : 'button-primary'} approve-draft-button" data-profile-id="${escapeHtml(item.id)}" data-profile-name="${escapeHtml(item.name || 'this faculty member')}" data-upload-action="approve" type="button">${isApproved ? 'Re-approve draft score' : 'Approve draft score'}</button>
-        ${isApproved ? '<span class="review-meta-chip">Approved by evaluator</span>' : ''}
+        <button class="button ${isApproved ? 'button-secondary' : 'button-primary'} approve-draft-button" data-profile-id="${escapeHtml(item.id)}" data-profile-name="${escapeHtml(item.name || 'this faculty member')}" data-upload-action="approve" type="button">${isApproved ? 'Re-confirm draft score' : 'Confirm draft score'}</button>
+        ${isApproved ? '<span class="review-meta-chip">Counter-checked by evaluator</span>' : '<span class="review-meta-chip">Score already shown - confirmation is optional</span>'}
       </div>
       ${draftPoints.note ? `<p class="card-copy review-card-note">${escapeHtml(draftPoints.note)}</p>` : ''}
       <p class="card-copy">${escapeHtml(scoreComputation.note || 'Missing evidence is counted as 0 for the computed score.')}</p>
@@ -1365,9 +1363,9 @@ function renderSummarySheet(item) {
               <th>KRA / Criterion</th>
               <th>Max Score</th>
               <th>System Score</th>
-              <th>Evaluator Validated</th>
+              <th>Evaluator Counter-check</th>
               <th>Status</th>
-              <th>Evaluator Decision</th>
+              <th>Counter-check (does not change score)</th>
             </tr>
           </thead>
           <tbody>
@@ -1395,7 +1393,7 @@ function renderCriterionRow(profileId, crit) {
       <td>${escapeHtml(crit.title)}</td>
       <td>${crit.maxScore}</td>
       <td>${crit.facultyScore ?? '0'}</td>
-      <td>${crit.validatedScore ?? 'Pending'}</td>
+      <td>${crit.validatedScore ?? 'Not yet checked'}</td>
       <td>
         <span class="badge badge-${crit.status === 'needs-review' ? 'danger' : crit.status === 'matched' ? 'success' : 'neutral'}">
           ${escapeHtml(crit.status)}
@@ -1948,17 +1946,17 @@ function handleReviewQueueActionClick(event) {
 }
 
 async function approveDraftScore(profileId, profileName) {
-  const confirmed = window.confirm(`Approve the current system-computed draft score for ${profileName}? This records your endorsement as the evaluator total.`);
+  const confirmed = window.confirm(`Confirm the system-computed draft score for ${profileName}? The score is already shown without this; confirming only records your counter-check.`);
   if (!confirmed) {
     return;
   }
 
   try {
-    setNotice(reviewQueueFilterStatus, `Approving draft score for ${profileName}...`);
+    setNotice(reviewQueueFilterStatus, `Recording counter-check for ${profileName}...`);
     await apiFetch(`/api/training/profiles/${encodeURIComponent(profileId)}/approve`, {
       method: 'POST',
     });
-    setNotice(reviewQueueFilterStatus, `Draft score approved for ${profileName}.`);
+    setNotice(reviewQueueFilterStatus, `Draft score for ${profileName} was counter-checked.`);
     await loadEvaluatorWorkspace();
   } catch (error) {
     setNotice(reviewQueueFilterStatus, toErrorMessage(error), true);

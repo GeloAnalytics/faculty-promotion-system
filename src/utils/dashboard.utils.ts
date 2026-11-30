@@ -50,7 +50,7 @@ type ComputedPanelScore = {
   scoreSheetCount: number;
   evidenceCount: number;
   required: boolean;
-  status: 'counted' | 'missing-evidence' | 'optional' | 'disapproved';
+  status: 'counted' | 'missing-evidence' | 'optional';
   reviewDecision: CriterionReviewDecision;
   note: string;
 };
@@ -119,10 +119,9 @@ type PromotionDraftSnapshot = {
   weightedScore: number | null;
   scoreBracket: string | null;
   subrankIncrements: number | null;
-  basis: 'employee-inputs' | 'evaluator' | 'pending-review';
+  basis: 'system-computed';
   status:
     | 'ready'
-    | 'preliminary'
     | 'pending'
     | 'needs-exact-rank'
     | 'pending-doctoral-attainment'
@@ -392,7 +391,7 @@ export function buildDraftPointSummary(
   const evidenceAwarePromotionDraft = applyEvidenceValidationToPromotionDraft(promotionDraft, evidenceValidation);
   const evidenceBasedPanelScoreByKey = new Map<UploadPanelKey, number>(
     scoreComputation.panelScores
-      .filter((panel) => panel.status === 'counted' || panel.status === 'disapproved')
+      .filter((panel) => panel.status === 'counted')
       .map((panel) => [panel.key, panel.usedScore]),
   );
 
@@ -590,74 +589,46 @@ function buildPromotionDraftSnapshot(
       weightedScore: null,
       scoreBracket: null,
       subrankIncrements: null,
-      basis: hasEvaluatorScore ? 'evaluator' : 'employee-inputs',
+      basis: 'system-computed',
       status: 'needs-exact-rank',
       currentRankGroup: null,
       appliedWeightProfile: null,
       pendingRequirement: 'Enter the exact current sub-rank, such as Instructor III or Assistant Professor II.',
       confidence: null,
-      note: hasEvaluatorScore
-        ? 'Evaluator scoring is available, but the official NBC 461 draft-rank computation still needs an exact current sub-rank.'
-        : 'A preliminary rank estimate can appear after you provide an exact current sub-rank, such as Instructor III or Assistant Professor II.',
+      note: 'The draft rank appears after you provide an exact current sub-rank, such as Instructor III or Assistant Professor II.',
     };
   }
 
-  const preliminaryConfidence = derivePreliminaryConfidence(
+  const confidence = derivePreliminaryConfidence(
     approximateInputs.coverage,
     approximateInputs.averagedCompleteness,
     approximateInputs.uploadedPanelCount,
   );
-
-  if (!hasEvaluatorScore) {
-    const approximateOutcome = resolveOfficialRankOutcome(
-      currentRank,
-      approximateInputs.kraTotals,
-      highestEducationalAttainment,
-      hasDoctoralGraduateBonus,
-    );
-    return {
-      currentRank,
-      suggestedRank: approximateOutcome.suggestedRank,
-      projectedRank: approximateOutcome.projectedRank,
-      evaluatorTotalScore: null,
-      weightedScore: approximateOutcome.weightedScore,
-      scoreBracket: getScoreBracketLabel(approximateOutcome.weightedScore),
-      subrankIncrements: approximateOutcome.subrankIncrements,
-      basis: 'employee-inputs',
-      status: approximateOutcome.status === 'ready' ? 'preliminary' : approximateOutcome.status,
-      currentRankGroup: approximateOutcome.rankGroupLabel,
-      appliedWeightProfile: approximateOutcome.appliedWeightProfile,
-      pendingRequirement: approximateOutcome.pendingRequirement,
-      confidence: preliminaryConfidence,
-      note: buildPreliminaryRankNote(approximateOutcome.note, preliminaryConfidence),
-    };
-  }
-
-  const evaluatorTotalScore = roundScore(assessment.totalScore);
-  const criterionScores = readNumberRecord(assessment.criterionScores);
-  const kraTotals = computeKraTotals(criterionScores);
   const rankOutcome = resolveOfficialRankOutcome(
     currentRank,
-    kraTotals,
+    approximateInputs.kraTotals,
     highestEducationalAttainment,
     hasDoctoralGraduateBonus,
   );
 
+  // The score and rank always come from the system's evidence-based
+  // computation. An evaluator's approval is a counter-check only, so it
+  // adds evaluatorTotalScore for comparison without replacing the result.
   return {
     currentRank,
     suggestedRank: rankOutcome.suggestedRank,
     projectedRank: rankOutcome.projectedRank,
-    evaluatorTotalScore,
+    evaluatorTotalScore: hasEvaluatorScore ? roundScore(assessment?.totalScore ?? 0) : null,
     weightedScore: rankOutcome.weightedScore,
     scoreBracket: getScoreBracketLabel(rankOutcome.weightedScore),
     subrankIncrements: rankOutcome.subrankIncrements,
-    basis: 'evaluator',
+    basis: 'system-computed',
     status: rankOutcome.status,
     currentRankGroup: rankOutcome.rankGroupLabel,
     appliedWeightProfile: rankOutcome.appliedWeightProfile,
     pendingRequirement: rankOutcome.pendingRequirement,
-    confidence: 'high',
-    note: `${rankOutcome.note} This evaluator-backed result takes priority over the preliminary faculty-side estimate.`,
+    confidence,
+    note: buildDraftRankNote(rankOutcome.note, confidence),
   };
 }
 
@@ -773,9 +744,9 @@ function derivePreliminaryConfidence(coverage: number, averagedCompleteness: num
   return 'low';
 }
 
-function buildPreliminaryRankNote(baseNote: string, confidence: 'low' | 'medium' | 'high') {
+function buildDraftRankNote(baseNote: string, confidence: 'low' | 'medium' | 'high') {
   const confidenceLabel = confidence.charAt(0).toUpperCase() + confidence.slice(1);
-  return `Preliminary estimate from faculty inputs and uploaded evidence. Confidence: ${confidenceLabel}. ${baseNote} Evaluator scoring, when available, will strengthen and refine this result.`;
+  return `Draft computed from the uploaded evidence. Confidence: ${confidenceLabel}. ${baseNote} Evaluator approval is only a counter-check and does not change this result.`;
 }
 
 function resolveOfficialRankOutcome(
@@ -856,7 +827,7 @@ function resolveOfficialRankOutcome(
       rankGroupLabel: currentGroupLabel,
       appliedWeightProfile: activeGroup.label,
       pendingRequirement:
-        'Associate Professor and Professor ranks require at least doctorate-level units or a completed doctorate degree.',
+        'Professor ranks require at least doctorate-level units or a completed doctorate degree.',
       note: buildRankResolutionNote(
         `The weighted KRA result reaches ${normalizedProjectedRank}, but the award is capped at ${highestQualifiedRank} until the faculty member has at least doctorate-level units or a completed doctorate degree.`,
         bonusApplied,
@@ -1030,7 +1001,10 @@ function getHighestQualifiedRank(currentRank: string, attainment: string) {
     return 'College/University Professor';
   }
 
-  const highestNonDoctoralRank = 'Assistant Professor IV';
+  // The instrument only requires doctorate-level units or a completed
+  // doctorate for the Professorial ranks, so Assistant and Associate
+  // Professor ranks are open to non-doctoral faculty.
+  const highestNonDoctoralRank = 'Associate Professor V';
   const currentRankIndex = getAcademicRankIndex(currentRank);
   const highestNonDoctoralRankIndex = getAcademicRankIndex(highestNonDoctoralRank);
 
@@ -1244,7 +1218,7 @@ function buildWorkbookMirrorSummary(args: {
     summarySheet: {
       facultyScore,
       validatedScore,
-      scoreBracket: getScoreBracketLabel(validatedScore ?? facultyScore),
+      scoreBracket: getScoreBracketLabel(facultyScore ?? validatedScore),
       comparisonStatus,
       evidenceStatus: args.evidenceValidation.status,
       missingEvidencePanels: args.evidenceValidation.missingPanelTitles,
@@ -1380,21 +1354,13 @@ function buildEvidenceBasedScoreComputation(args: {
     }
     usedScore = canCount ? Math.min(panel.maxScore, Math.max(0, usedScore)) : 0;
 
-    // A disapproved criterion is excluded from the draft score outright,
-    // overriding whatever OCR/checklist/relevance signal would otherwise
-    // have counted - the evaluator's checklist decision is authoritative.
-    if (reviewDecision === 'DISAPPROVED') {
-      usedScore = 0;
-    }
-
-    const status: ComputedPanelScore['status'] =
-      reviewDecision === 'DISAPPROVED'
-        ? 'disapproved'
-        : canCount
-          ? 'counted'
-          : !required && counts.evidence === 0
-            ? 'optional'
-            : 'missing-evidence';
+    // The evaluator's approve/disapprove decision is a counter-check only: it
+    // is carried along as reviewDecision but never changes the draft score.
+    const status: ComputedPanelScore['status'] = canCount
+      ? 'counted'
+      : !required && counts.evidence === 0
+        ? 'optional'
+        : 'missing-evidence';
 
     return {
       key: panel.key,
@@ -1523,9 +1489,6 @@ function getComputedPanelScoreNote(
   }
   if (status === 'missing-evidence') {
     return 'Supporting evidence is missing for this panel, so the computed score is 0.';
-  }
-  if (status === 'disapproved') {
-    return 'The evaluator disapproved this criterion, so it contributes 0 until re-approved.';
   }
   return 'Optional panel has no submitted evidence and is not required for the base packet.';
 }

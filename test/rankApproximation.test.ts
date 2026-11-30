@@ -60,7 +60,24 @@ function buildOcrDocuments() {
   ];
 }
 
-test('associate professor projection is capped without doctoral units or graduation', () => {
+test('professor projection is capped without doctoral units or graduation', () => {
+  const draftPoints = buildDraftPointSummary(
+    {
+      features: buildProfileFeatures({
+        academicRank: 'Associate Professor V',
+        highestEducationalAttainment: 'Masteral Graduate',
+      }),
+      semester: '2026-1',
+    },
+    buildOcrDocuments(),
+  );
+
+  assert.equal(draftPoints.promotionDraft.status, 'pending-doctoral-attainment');
+  assert.equal(draftPoints.promotionDraft.suggestedRank, 'Associate Professor V');
+  assert.match(draftPoints.promotionDraft.projectedRank ?? '', /^Professor /);
+});
+
+test('assistant and associate professor ranks do not require doctoral attainment', () => {
   const draftPoints = buildDraftPointSummary(
     {
       features: buildProfileFeatures({
@@ -72,9 +89,56 @@ test('associate professor projection is capped without doctoral units or graduat
     buildOcrDocuments(),
   );
 
-  assert.equal(draftPoints.promotionDraft.status, 'pending-doctoral-attainment');
-  assert.equal(draftPoints.promotionDraft.suggestedRank, 'Assistant Professor IV');
-  assert.match(draftPoints.promotionDraft.projectedRank ?? '', /^Associate Professor /);
+  assert.notEqual(draftPoints.promotionDraft.status, 'pending-doctoral-attainment');
+  assert.match(draftPoints.promotionDraft.suggestedRank ?? '', /^Associate Professor /);
+});
+
+test('evaluator approval is only a counter-check and does not change the draft score', () => {
+  const profile = {
+    features: buildProfileFeatures({
+      academicRank: 'Assistant Professor I',
+      highestEducationalAttainment: 'Masteral Graduate',
+    }),
+    semester: '2026-1',
+  };
+  const documents = buildOcrDocuments();
+  const unapproved = buildDraftPointSummary(profile, documents);
+  const approved = buildDraftPointSummary(profile, documents, {
+    status: 'VALIDATED',
+    assessment: {
+      totalScore: 12,
+      criterionScores: { kra1_teaching_effectiveness: 12 },
+    },
+  });
+
+  assert.notEqual(unapproved.promotionDraft.weightedScore, null);
+  assert.equal(approved.promotionDraft.weightedScore, unapproved.promotionDraft.weightedScore);
+  assert.equal(approved.promotionDraft.suggestedRank, unapproved.promotionDraft.suggestedRank);
+  assert.equal(approved.scoreComputation.rawTotal, unapproved.scoreComputation.rawTotal);
+  assert.equal(unapproved.promotionDraft.evaluatorTotalScore, null);
+  assert.equal(approved.promotionDraft.evaluatorTotalScore, 12);
+});
+
+test('a disapproved criterion still keeps its computed score', () => {
+  const profile = {
+    features: buildProfileFeatures({
+      academicRank: 'Assistant Professor I',
+      highestEducationalAttainment: 'Masteral Graduate',
+    }),
+    semester: '2026-1',
+  };
+  const documents = buildOcrDocuments();
+  const baseline = buildDraftPointSummary(profile, documents);
+  const disapproved = buildDraftPointSummary(
+    profile,
+    documents,
+    undefined,
+    undefined,
+    new Map([['kra2_research_outputs', 'DISAPPROVED' as const]]),
+  );
+
+  assert.equal(disapproved.scoreComputation.rawTotal, baseline.scoreComputation.rawTotal);
+  assert.equal(disapproved.promotionDraft.weightedScore, baseline.promotionDraft.weightedScore);
 });
 
 test('professor ranks are capped to one rank increase from KRA scoring', () => {
