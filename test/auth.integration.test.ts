@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { env } from '../src/config/env';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import request from 'supertest';
@@ -77,10 +78,31 @@ test('register rejects a duplicate email', async () => {
     fullName: 'Someone Else',
     email: employeeEmail,
     password: 'AnotherPass123',
-    role: 'EVALUATOR',
+    role: 'EMPLOYEE',
+    employeeId: '0000000001',
   });
 
   assert.equal(response.status, 409);
+});
+
+test('evaluator sign-up is refused without a valid invite code once one is configured', async () => {
+  const previous = env.EVALUATOR_INVITE_CODE;
+  env.EVALUATOR_INVITE_CODE = 'correct-code';
+  try {
+    const email = `qa-uninvited-${runId}@example.com`;
+    const response = await request(app).post('/api/auth/register').send({
+      fullName: 'Uninvited Evaluator',
+      email,
+      password: 'AnotherPass123',
+      role: 'EVALUATOR',
+      inviteCode: 'guess',
+    });
+
+    assert.equal(response.status, 403);
+    assert.equal(await prisma.user.findUnique({ where: { email } }), null);
+  } finally {
+    env.EVALUATOR_INVITE_CODE = previous;
+  }
 });
 
 test('login rejects an incorrect password', async () => {

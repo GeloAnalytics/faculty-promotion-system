@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from '../config/db';
 import { AuditLogAction, UserRole } from '@prisma/client';
 import { hashPassword, generateTemporaryPassword } from '../utils/crypto';
+import { invalidateAccountCache } from '../middlewares/auth.middleware';
 
 export const listAccounts = async (_req: Request, res: Response) => {
   const users = await prisma.user.findMany({
@@ -48,16 +49,22 @@ async function assertNotLastManager(targetUserId: string, targetRole: UserRole) 
     return;
   }
 
+  // Removing an admin must leave another active ADMIN: an evaluator cannot
+  // manage accounts, so counting evaluators here would let the last admin go.
   const remainingManagers = await prisma.user.count({
     where: {
-      role: { in: [UserRole.EVALUATOR, UserRole.ADMIN] },
+      role: targetRole === UserRole.ADMIN ? UserRole.ADMIN : { in: [UserRole.EVALUATOR, UserRole.ADMIN] },
       accountActive: true,
       id: { not: targetUserId },
     },
   });
 
   if (remainingManagers === 0) {
-    const error = new Error('Cannot remove the last active evaluator/admin account - no one would be able to manage the system');
+    const message =
+      targetRole === UserRole.ADMIN
+        ? 'Cannot remove the last active admin account - no one would be able to manage accounts'
+        : 'Cannot remove the last active evaluator/admin account - no one would be able to review submissions';
+    const error = new Error(message);
     (error as { status?: number }).status = 409;
     throw error;
   }
@@ -87,6 +94,7 @@ export const deactivateAccount = async (req: Request, res: Response) => {
   }
 
   await prisma.user.update({ where: { id: userId }, data: { accountActive: false } });
+  invalidateAccountCache(userId);
 
   await prisma.auditLog.create({
     data: {
@@ -113,6 +121,7 @@ export const reactivateAccount = async (req: Request, res: Response) => {
   }
 
   await prisma.user.update({ where: { id: userId }, data: { accountActive: true } });
+  invalidateAccountCache(userId);
 
   await prisma.auditLog.create({
     data: {
@@ -146,6 +155,7 @@ export const deleteAccount = async (req: Request, res: Response) => {
   }
 
   await prisma.user.delete({ where: { id: userId } });
+  invalidateAccountCache(userId);
 
   await prisma.auditLog.create({
     data: {
@@ -179,6 +189,7 @@ export const resetPassword = async (req: Request, res: Response) => {
     where: { id: userId },
     data: { passwordHash, passwordSalt, mustChangePassword: true },
   });
+  invalidateAccountCache(userId);
 
   await prisma.auditLog.create({
     data: {

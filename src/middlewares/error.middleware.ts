@@ -2,7 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import multer from 'multer';
-import { MAX_UPLOAD_SIZE_MB } from '../config/env';
+import { MAX_UPLOAD_SIZE_MB, isProduction } from '../config/env';
+
+// Raw Prisma/driver messages name tables, columns and connection hosts; keep
+// them in the server log and out of production responses.
+const exposeDetails = (message: string) => (isProduction ? undefined : message);
 
 export const errorHandler = (err: unknown, req: Request, res: Response, next: NextFunction) => {
   if (err instanceof z.ZodError) {
@@ -17,14 +21,15 @@ export const errorHandler = (err: unknown, req: Request, res: Response, next: Ne
       return res.status(404).json({
         error: 'Requested record was not found',
         code: err.code,
-        details: err.message,
+        details: exposeDetails(err.message),
       });
     }
 
+    console.error('Prisma request failed:', err.code, err.message);
     return res.status(400).json({
       error: 'Database request failed',
       code: err.code,
-      details: err.message,
+      details: exposeDetails(err.message),
     });
   }
 
@@ -46,12 +51,13 @@ export const errorHandler = (err: unknown, req: Request, res: Response, next: Ne
   if (err instanceof Error && /powershell|ocr/i.test(err.message)) {
     return res.status(500).json({
       error: 'OCR processing failed',
-      details: err.message,
+      details: exposeDetails(err.message),
     });
   }
 
+  console.error('Unhandled request error:', err);
   return res.status(500).json({
     error: 'Unexpected server error',
-    details: err instanceof Error ? err.message : 'Unknown error',
+    details: exposeDetails(err instanceof Error ? err.message : 'Unknown error'),
   });
 };

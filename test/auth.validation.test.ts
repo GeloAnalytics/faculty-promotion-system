@@ -94,3 +94,14 @@ test('changePasswordSchema rejects a current or new password shorter than 8 char
   const result = changePasswordSchema.safeParse({ currentPassword: 'short', newPassword: 'alsolongenough' });
   assert.equal(result.success, false);
 });
+
+test('register schema accepts an optional invite code for evaluators', () => {
+  const parsed = registerSchema.parse({
+    fullName: 'Eva Luator',
+    email: 'eva@example.com',
+    password: 'Password123',
+    role: 'EVALUATOR',
+    inviteCode: ' abc ',
+  });
+  assert.equal(parsed.inviteCode, 'abc');
+});

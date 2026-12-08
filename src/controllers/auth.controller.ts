@@ -26,6 +26,19 @@ function toSessionUser(user: {
   };
 }
 
+function isValidEvaluatorInviteCode(provided: string | undefined): boolean {
+  const expected = env.EVALUATOR_INVITE_CODE;
+  if (!expected) {
+    return true; // No code configured: evaluator sign-up is open (testing/demo phase).
+  }
+  if (!provided) {
+    return false;
+  }
+  const a = crypto.createHash('sha256').update(provided).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 function getHomePathForRole(role: UserRole | SessionUser['role']) {
   if (role === UserRole.ADMIN) {
     return '/admin';
@@ -83,6 +96,10 @@ function clearCookieFallback(req: Request, res: Response) {
 
 export const register = async (req: Request, res: Response) => {
   const payload = registerSchema.parse(req.body);
+
+  if (payload.role === UserRole.EVALUATOR && !isValidEvaluatorInviteCode(payload.inviteCode)) {
+    return res.status(403).json({ error: 'A valid evaluator invite code is required to create an evaluator account' });
+  }
   const existingUser = await prisma.user.findUnique({ where: { email: payload.email.toLowerCase() } });
 
   if (existingUser) {

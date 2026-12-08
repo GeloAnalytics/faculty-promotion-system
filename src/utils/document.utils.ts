@@ -503,9 +503,11 @@ export async function removePersistedDocumentFile(storageRef: any) {
 }
 
 function deriveStorageExtension(originalName: string, mimeType: string) {
-  const extension = path.extname(originalName).trim();
-  if (extension) {
-    return extension.toLowerCase();
+  // Only short alphanumeric extensions make it into a storage key; the register
+  // endpoint rejects any key that does not match what this function can produce.
+  const extension = path.extname(originalName).trim().toLowerCase();
+  if (/^\.[a-z0-9]{1,10}$/.test(extension)) {
+    return extension;
   }
 
   if (mimeType === 'application/pdf') {

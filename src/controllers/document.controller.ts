@@ -34,6 +34,38 @@ function readOptionalString(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : null;
 }
 
+// The stored mimeType is whatever the uploading browser claimed. Echoing it back
+// would let an uploader serve text/html or image/svg+xml from this origin (stored
+// XSS against whoever opens the preview link, e.g. an admin), so only the formats
+// the app accepts are ever served inline; anything else downloads as opaque bytes.
+const PREVIEWABLE_TYPES: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.bmp': 'image/bmp',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+};
+const PREVIEWABLE_MIME_TYPES = new Set(Object.values(PREVIEWABLE_TYPES));
+
+export function safePreviewContentType(mimeType: string | null | undefined, originalName: string): string {
+  const declared = (mimeType ?? '').split(';')[0].trim().toLowerCase();
+  if (PREVIEWABLE_MIME_TYPES.has(declared)) {
+    return declared;
+  }
+  const extension = /\.[a-z0-9]+$/i.exec(originalName)?.[0].toLowerCase() ?? '';
+  return PREVIEWABLE_TYPES[extension] ?? 'application/octet-stream';
+}
+
+// Header values cannot hold CR/LF or characters above U+00FF (Node throws, so a
+// name like "Certificate – 2024.pdf" made the preview return a 500), so send an
+// ASCII fallback plus the RFC 5987 UTF-8 form.
+export function buildInlineDisposition(originalName: string): string {
+  const fallback = originalName.replace(/[^ -~]/g, '_').replace(/["\\]/g, '_') || 'document';
+  return `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(originalName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+}
+
 export const extractDocuments = async (req: Request, res: Response) => {
   const requestStartedAt = Date.now();
   const uploadedFiles = Array.isArray(req.files) ? req.files : [];
@@ -151,9 +183,8 @@ export const viewDocument = async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Stored document file is unavailable for preview' });
   }
 
-  const contentType = document.mimeType || 'application/octet-stream';
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `inline; filename="${document.originalName.replace(/"/g, '\\"')}"`);
+  res.setHeader('Content-Type', safePreviewContentType(document.mimeType, document.originalName));
+  res.setHeader('Content-Disposition', buildInlineDisposition(document.originalName));
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
 

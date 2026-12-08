@@ -44,6 +44,7 @@ authForm?.addEventListener('submit', async (event) => {
             email: valueOf('auth-email'),
             password: valueOf('auth-password'),
             role: valueOf('auth-role'),
+            ...(valueOf('auth-role') === 'EVALUATOR' ? { inviteCode: valueOf('auth-invite-code') } : {}),
             ...(valueOf('auth-role') === 'EMPLOYEE' ? { employeeId: valueOf('auth-employee-id') } : {}),
           };
 
@@ -62,6 +63,13 @@ authForm?.addEventListener('submit', async (event) => {
     window.location.assign(data.homePath || getHomePathForRole(data.user?.role));
   } catch (error) {
     setNotice(authResult, toErrorMessage(error), true);
+    if (authMode === 'register' && /invite code/i.test(toErrorMessage(error))) {
+      const inviteField = document.getElementById('invite-code-field');
+      if (inviteField) {
+        inviteField.dataset.required = 'true';
+        updateEmployeeIdVisibility();
+      }
+    }
   }
 });
 
@@ -146,6 +154,12 @@ function updateEmployeeIdVisibility() {
   }
   const showEmployeeId = authMode === 'register' && valueOf('auth-role') !== 'EVALUATOR';
   employeeIdField.style.display = showEmployeeId ? 'grid' : 'none';
+  const inviteField = document.getElementById('invite-code-field');
+  if (inviteField) {
+    // Hidden unless the server asks for a code (see the catch block below).
+    const needed = inviteField.dataset.required === 'true';
+    inviteField.style.display = needed && authMode === 'register' && valueOf('auth-role') === 'EVALUATOR' ? 'grid' : 'none';
+  }
 }
 
 function getHomePathForRole(role) {

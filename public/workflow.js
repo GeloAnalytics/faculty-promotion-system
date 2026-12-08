@@ -28,6 +28,12 @@ const reviewQueue = byId('review-queue');
 const reviewQueueFilterStatus = byId('review-queue-filter-status');
 const adminAccounts = byId('admin-accounts');
 const adminAccountsStatus = byId('admin-accounts-status');
+const adminAudit = byId('admin-audit');
+const adminAuditStatus = byId('admin-audit-status');
+const adminAuditMore = byId('admin-audit-more');
+const adminAuditFilter = byId('admin-audit-filter');
+const AUDIT_ACTIONS = ['UPLOAD', 'REPLACE', 'DELETE', 'VERIFY', 'STATUS_CHANGE', 'ACCOUNT_DEACTIVATED', 'ACCOUNT_REACTIVATED', 'ACCOUNT_DELETED', 'PASSWORD_RESET', 'PASSWORD_CHANGED'];
+let auditNextCursor = null;
 const adminOverview = byId('admin-overview');
 const adminOverviewStatus = byId('admin-overview-status');
 
@@ -202,8 +208,76 @@ async function loadAdminWorkspace() {
     setNotice(adminOverviewStatus, 'System overview loaded.');
   }
 
+  await loadAuditLog({ reset: true });
   await loadEvaluatorWorkspace();
 }
+
+function auditActionLabel(action) {
+  return String(action).toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
+
+// Short, human-readable summary of an entry's details (admin-only view; values are escaped when rendered).
+function summarizeAuditDetails(details) {
+  if (!details || typeof details !== 'object') {
+    return '';
+  }
+  const pick = (key) => (details[key] === undefined || details[key] === null || details[key] === '' ? null : String(details[key]));
+  const parts = [
+    pick('originalName') || pick('oldOriginalName'),
+    pick('targetEmail'),
+    pick('panelKey') && `panel ${pick('panelKey')}`,
+    pick('decision'),
+    pick('newStatus') && `${pick('oldStatus') ?? '?'} → ${pick('newStatus')}`,
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
+async function loadAuditLog({ reset = false } = {}) {
+  if (!adminAudit) {
+    return;
+  }
+  if (adminAuditFilter && adminAuditFilter.options.length === 1) {
+    adminAuditFilter.insertAdjacentHTML(
+      'beforeend',
+      AUDIT_ACTIONS.map((action) => `<option value="${escapeHtml(action)}">${escapeHtml(auditActionLabel(action))}</option>`).join(''),
+    );
+  }
+  if (reset) {
+    auditNextCursor = null;
+    adminAudit.innerHTML = '';
+  }
+
+  const params = new URLSearchParams({ limit: '50' });
+  if (adminAuditFilter?.value) params.set('action', adminAuditFilter.value);
+  if (auditNextCursor) params.set('cursor', auditNextCursor);
+
+  try {
+    const data = await apiFetch(`/api/admin/audit-log?${params.toString()}`);
+    const items = Array.isArray(data.items) ? data.items : [];
+    const rows = items
+      .map(
+        (entry) => `
+        <article class="account-row">
+          <div class="account-info">
+            <strong>${escapeHtml(auditActionLabel(entry.action))}</strong>
+            <span>${escapeHtml(entry.actor ? `${entry.actor.fullName} (${entry.actor.email})` : 'Deleted account')}</span>
+            <span class="account-meta">${escapeHtml(formatDate(entry.createdAt))}</span>
+            <span class="account-meta">${escapeHtml(summarizeAuditDetails(entry.details))}</span>
+          </div>
+        </article>`,
+      )
+      .join('');
+    adminAudit.insertAdjacentHTML('beforeend', rows);
+    auditNextCursor = data.nextCursor || null;
+    if (adminAuditMore) adminAuditMore.hidden = !auditNextCursor;
+    setNotice(adminAuditStatus, adminAudit.children.length ? `${adminAudit.children.length} entr${adminAudit.children.length === 1 ? 'y' : 'ies'} shown.` : 'No audit entries yet.');
+  } catch (error) {
+    setNotice(adminAuditStatus, toErrorMessage(error), true);
+  }
+}
+
+adminAuditFilter?.addEventListener('change', () => void loadAuditLog({ reset: true }));
+adminAuditMore?.addEventListener('click', () => void loadAuditLog());
 
 function renderAdminOverview(overview) {
   if (!adminOverview) {

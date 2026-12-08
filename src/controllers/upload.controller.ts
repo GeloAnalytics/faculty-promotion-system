@@ -22,16 +22,20 @@ import { ProcessedUploadResult } from '../types';
 import { resolveUploadProfileLink } from '../utils/document.utils';
 import { fixedReviewPeriodLabel } from '../constants/reviewCycle';
 import pdf from 'pdf-parse';
-import { env } from '../config/env';
+import { env, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_MB } from '../config/env';
 
 import {
   createSignedUploadUrl,
+  deleteStoredFile,
   downloadFileBuffer,
   getActiveStorageProvider,
   getDefaultBucketName,
   type StorageDescriptor,
   type StorageProviderType,
 } from '../services/storage.service';
+
+// Keys minted by getKraStoragePath: <kra folder>/<panel key>/<uuid>[.ext]
+const ISSUED_STORAGE_KEY_PATTERN = /^(?:general|kra[1-4])\/[a-z0-9_]{1,80}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[a-z0-9]{1,10})?$/;
 
 /**
  * POST /api/documents/signed-upload-url
@@ -108,14 +112,31 @@ export const registerUploadedDocument = async (req: Request, res: Response) => {
   const resolvedProfileId =
     typeof requestedProfileId === 'string' && requestedProfileId.trim() ? requestedProfileId : null;
 
-  const storageProvider: StorageProviderType =
-    typeof rawProvider === 'string' && (rawProvider === 'r2' || rawProvider === 's3' || rawProvider === 'supabase')
-      ? (rawProvider as StorageProviderType)
-      : getActiveStorageProvider();
+  // Never trust a client-supplied provider/bucket/path: with them an employee
+  // could point the server at any object in the bucket (or, with local storage,
+  // any file on disk) and get its OCR text back. Only the active cloud provider,
+  // its default bucket and a key shaped like the ones signed-upload-url issues
+  // are accepted.
+  const storageProvider: StorageProviderType = getActiveStorageProvider();
+  if (storageProvider === 'local') {
+    return res.status(400).json({ error: 'Direct uploads need cloud storage, which is not configured' });
+  }
+  if (!ISSUED_STORAGE_KEY_PATTERN.test(storagePath)) {
+    return res.status(400).json({ error: 'storagePath is not a valid upload key' });
+  }
+  if (typeof rawProvider === 'string' && rawProvider !== storageProvider) {
+    return res.status(400).json({ error: 'Upload provider does not match the active storage provider' });
+  }
 
-  const bucket = typeof rawBucket === 'string' && rawBucket.trim()
-    ? rawBucket
-    : getDefaultBucketName();
+  const alreadyRegistered = await prisma.uploadedDocument.findFirst({
+    where: { extractionMetadata: { path: ['storage', 'path'], equals: storagePath } },
+    select: { id: true },
+  });
+  if (alreadyRegistered) {
+    return res.status(409).json({ error: 'That upload has already been registered' });
+  }
+
+  const bucket = getDefaultBucketName();
 
   const storage: StorageDescriptor = {
     provider: storageProvider,
@@ -131,6 +152,11 @@ export const registerUploadedDocument = async (req: Request, res: Response) => {
     return res.status(404).json({
       error: `Could not retrieve uploaded file from storage: ${downloadError?.message ?? 'file not found'}`,
     });
+  }
+
+  if (fileBuffer.length > MAX_UPLOAD_SIZE_BYTES) {
+    await deleteStoredFile(storage);
+    return res.status(413).json({ error: `Uploaded file exceeds the ${MAX_UPLOAD_SIZE_MB} MB limit` });
   }
 
   const fileName = String(originalName).trim();

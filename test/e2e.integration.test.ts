@@ -186,7 +186,8 @@ test('EMPLOYEE: register rejects duplicate email (409)', async () => {
     fullName: 'Duplicate Attempt',
     email: DUPLICATE_EMAIL,
     password: 'AnotherPass123!',
-    role: 'EVALUATOR',
+    role: 'EMPLOYEE',
+    employeeId: '0000000001',
   });
   assert.equal(res.status, 409, `expected 409 but got ${res.status}: ${JSON.stringify(res.body)}`);
 });
@@ -481,11 +482,38 @@ test('ADMIN: POST /api/accounts/:userId/reset-password returns a temporary passw
   assert.ok(res.body.temporaryPassword.length >= 8);
 });
 
+test('ADMIN: audit log lists recent actions, newest first, and pages', async () => {
+  const res = await adminAgent.get('/api/admin/audit-log?limit=2');
+  assert.equal(res.status, 200, `audit log failed: ${JSON.stringify(res.body)}`);
+  assert.ok(Array.isArray(res.body.items) && res.body.items.length >= 1);
+  const [first, second] = res.body.items;
+  if (second) {
+    assert.ok(new Date(first.createdAt) >= new Date(second.createdAt));
+  }
+  if (res.body.nextCursor) {
+    const next = await adminAgent.get(`/api/admin/audit-log?limit=2&cursor=${res.body.nextCursor}`);
+    assert.equal(next.status, 200);
+    assert.ok(!next.body.items.some((item: { id: string }) => res.body.items.some((seen: { id: string }) => seen.id === item.id)));
+  }
+  const bad = await adminAgent.get('/api/admin/audit-log?action=NOPE');
+  assert.equal(bad.status, 400);
+});
+
+test('EVALUATOR: cannot read the audit log (403)', async () => {
+  const res = await evaluatorAgent.get('/api/admin/audit-log');
+  assert.equal(res.status, 403);
+});
+
 test('ADMIN: PATCH /api/accounts/:userId/deactivate deactivates employee account', async () => {
   assert.ok(employeeUserId, 'employeeUserId must be set');
   const res = await adminAgent.patch(`/api/accounts/${employeeUserId}/deactivate`);
   assert.equal(res.status, 200, `deactivate failed: ${JSON.stringify(res.body)}`);
   assert.equal(res.body.deactivated, true);
+});
+
+test('ADMIN: an already-issued session stops working once the account is deactivated', async () => {
+  const res = await employeeAgent.get('/api/auth/me');
+  assert.equal(res.status, 401, 'a deactivated account must not keep using its old token');
 });
 
 test('ADMIN: login rejected for deactivated account (401)', async () => {
@@ -562,14 +590,20 @@ test('Invalid Bearer token returns 401', async () => {
   assert.equal(res.status, 401);
 });
 
-test('Faculty analysis endpoints return 503 (inactive ML stubs)', async () => {
+test('Faculty analysis endpoints are backed by the trained model', async () => {
   // Use evaluator agent (still logged in from earlier tests)
   const featureRes = await evaluatorAgent.post('/api/faculty/analysis/feature-selection').send({});
-  assert.equal(featureRes.status, 503);
+  assert.equal(featureRes.status, 200);
+  assert.ok(Array.isArray(featureRes.body.features) && featureRes.body.features.length > 0);
 
   const compareRes = await evaluatorAgent.post('/api/faculty/models/compare').send({});
-  assert.equal(compareRes.status, 503);
+  assert.equal(compareRes.status, 200);
 
-  const predictRes = await evaluatorAgent.post('/api/faculty/predictions/generate').send({});
-  assert.equal(predictRes.status, 503);
+  // A prediction needs a profile: reject a missing id and an unknown one.
+  const noProfile = await evaluatorAgent.post('/api/faculty/predictions/generate').send({});
+  assert.equal(noProfile.status, 400);
+  const unknownProfile = await evaluatorAgent
+    .post('/api/faculty/predictions/generate')
+    .send({ profileId: 'does-not-exist' });
+  assert.equal(unknownProfile.status, 404);
 });

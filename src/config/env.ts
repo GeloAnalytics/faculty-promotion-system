@@ -1,9 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const DEFAULT_AUTH_SECRET = 'a-fallback-production-auth-secret-for-deployment-testing-123456789';
+
 const INSECURE_AUTH_SECRETS = new Set([
   'development-auth-secret-change-me-123456',
   'change-this-to-a-long-random-production-secret',
+  DEFAULT_AUTH_SECRET,
 ]);
 
 const envSchema = z
@@ -15,7 +18,11 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     AUTH_SECRET: z
       .string()
-      .default('a-fallback-production-auth-secret-for-deployment-testing-123456789'),
+      .default(DEFAULT_AUTH_SECRET),
+    // Evaluators can read every faculty profile and set review outcomes. While
+    // unset, anyone may self-register as an evaluator (testing/demo phase); set
+    // it to require this code for evaluator sign-up.
+    EVALUATOR_INVITE_CODE: z.string().trim().optional(),
     CORS_ORIGIN: z.string().default('*'),
     TRUST_PROXY: z.coerce.number().int().nonnegative().default(1),
     OCR_PROVIDER: z
@@ -53,5 +60,12 @@ const envSchema = z
 
 export const env = envSchema.parse(process.env);
 export const isProduction = env.NODE_ENV === 'production';
+
+// The fallback/placeholder secrets are public (they live in this repo), so a
+// production deployment signing sessions with one would let anyone forge an
+// ADMIN token. Refuse to boot rather than run that way.
+if (isProduction && INSECURE_AUTH_SECRETS.has(env.AUTH_SECRET)) {
+  throw new Error('AUTH_SECRET is unset or a known placeholder. Set a long random AUTH_SECRET before running in production.');
+}
 export const MAX_UPLOAD_SIZE_MB = 200;
 export const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;

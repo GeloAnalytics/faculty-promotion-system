@@ -6,6 +6,7 @@ export const registerSchema = z
     fullName: z.string().trim().min(2),
     email: z.string().trim().email(),
     password: z.string().min(8),
+    inviteCode: z.string().trim().optional(),
     employeeId: z
       .string()
       .trim()

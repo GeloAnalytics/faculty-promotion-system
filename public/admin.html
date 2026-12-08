@@ -37,6 +37,7 @@
           <a class="nav-chip" href="#evaluator-faculty-summary-panel">Faculty Summary</a>
           <a class="nav-chip" href="#admin-accounts-panel">Accounts</a>
           <a class="nav-chip" href="#admin-documents-panel">Documents</a>
+          <a class="nav-chip" href="#admin-audit-panel">Audit Log</a>
         </nav>
 
         <section class="panel panel-wide" id="admin-overview-panel">
@@ -89,6 +90,24 @@
           <div id="admin-accounts" class="database-viewer">
             <div class="notice">Loading accounts...</div>
           </div>
+        </section>
+
+        <section class="panel panel-wide" id="admin-audit-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="section-kicker">Audit Log</p>
+              <h2>Who did what, and when</h2>
+            </div>
+            <label class="field" style="max-width:240px">
+              <span>Filter by action</span>
+              <select id="admin-audit-filter">
+                <option value="">All actions</option>
+              </select>
+            </label>
+          </div>
+          <div id="admin-audit-status" class="uploaded-files-filter-status">Loading audit log...</div>
+          <div id="admin-audit" class="database-viewer"></div>
+          <button id="admin-audit-more" class="button button-secondary" type="button" hidden>Load older entries</button>
         </section>
       </main>
     </div>
